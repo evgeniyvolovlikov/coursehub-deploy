@@ -1,0 +1,52 @@
+# Проверки репозитория деплоя: секреты в истории, синтаксис docker-compose
+# (все ${…:?} заданы) и скрипты. Секреты подставные — настоящий .env живёт только на сервере.
+name: CI
+
+on:
+    push:
+        branches: [main, release/coursehub-public]
+    pull_request:
+        branches: [main]
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    checks:
+        name: Compose, scripts & secrets
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        permissions:
+            contents: read
+            # gitleaks-action читает список коммитов pull request
+            pull-requests: read
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  # gitleaks проверяет всю историю, а не только последний коммит
+                  fetch-depth: 0
+
+            - name: Secrets scan (gitleaks)
+              uses: gitleaks/gitleaks-action@v3
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: docker compose config
+              run: |
+                  docker compose --env-file /dev/null config -q
+                  docker compose --env-file /dev/null -f docker-compose.yml -f logging.journald.yml config -q
+              env:
+                  DOMAIN: example.com
+                  POSTGRES_PASSWORD: x
+                  REDIS_PASSWORD: x
+                  JWT_SECRET: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+                  YANDEX_CLIENT_ID: x
+                  YANDEX_CLIENT_SECRET: x
+
+            # Пока только ошибки: предупреждения стиля не роняют CI
+            - name: ShellCheck
+              run: shellcheck --severity=error scripts/*.sh

@@ -1,0 +1,18 @@
+# Обновления версий: образы в docker-compose.yml (postgres, redis, caddy) и actions в CI
+version: 2
+updates:
+    - package-ecosystem: docker-compose
+      directory: /
+      # Мажорные версии образов — только вручную. Особенно postgres: переход 16 → 18
+      # требует переноса данных (pg_dump / pg_upgrade), простая замена тега сломает базу
+      ignore:
+          - dependency-name: '*'
+            update-types: ['version-update:semver-major']
+      schedule:
+          interval: weekly
+      open-pull-requests-limit: 3
+
+    - package-ecosystem: github-actions
+      directory: /
+      schedule:
+          interval: monthly

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="robots" content="noindex, nofollow" />
+        <meta name="color-scheme" content="light dark" />
+        <title>CourseHub — сайт в разработке</title>
+        <style>
+            :root {
+                --bg: #f8fafc;
+                --card: #ffffff;
+                --text: #1e293b;
+                --muted: #64748b;
+                --accent: #4f46e5;
+                --border: #e2e8f0;
+            }
+
+            @media (prefers-color-scheme: dark) {
+                :root {
+                    --bg: #0f172a;
+                    --card: #1e293b;
+                    --text: #e2e8f0;
+                    --muted: #94a3b8;
+                    --accent: #a5b4fc;
+                    --border: #334155;
+                }
+            }
+
+            * {
+                box-sizing: border-box;
+            }
+
+            body {
+                display: grid;
+                min-height: 100vh;
+                margin: 0;
+                padding: 24px;
+                color: var(--text);
+                font-family: system-ui, -apple-system, 'Segoe UI', roboto, sans-serif;
+                line-height: 1.6;
+                background: var(--bg);
+                place-items: center;
+            }
+
+            main {
+                max-width: 32rem;
+                padding: 40px 32px;
+                border: 1px solid var(--border);
+                border-radius: 16px;
+                background: var(--card);
+                text-align: center;
+            }
+
+            .logo {
+                margin: 0 0 24px;
+                color: var(--accent);
+                font-family: ui-monospace, 'SFMono-Regular', menlo, monospace;
+                font-size: 1.25rem;
+                font-weight: 700;
+                letter-spacing: 0.02em;
+            }
+
+            h1 {
+                margin: 0 0 12px;
+                font-size: 1.75rem;
+                line-height: 1.2;
+                text-wrap: balance;
+            }
+
+            p {
+                margin: 0;
+                color: var(--muted);
+                text-wrap: pretty;
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <p class="logo">&lt;CourseHub /&gt;</p>
+            <h1>Сайт в разработке</h1>
+            <p>
+                Здесь скоро откроется образовательная платформа. Учебные материалы готовятся к публикации.
+            </p>
+        </main>
+    </body>
+</html>

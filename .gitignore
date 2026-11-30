@@ -1,0 +1,11 @@
+# Переменное окружение
+.env
+.env.*
+!.env.example
+
+# Остальные
+/private
+
+# Локальные логи scripts/preflight.sh и выгрузки репозитория — не для git
+.preflight-logs/
+*.xml

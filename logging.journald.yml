@@ -1,0 +1,21 @@
+# Логи сервисов — в journald сервера: срок хранения задаётся там по времени
+# (MaxRetentionSec=30day, FIRST-DEPLOY.md, раздел 9). Только для Linux-сервера с systemd:
+# в Docker Desktop journald нет. Подключается через .env сервера:
+#   COMPOSE_FILE=docker-compose.yml:logging.journald.yml
+# Смотреть логи: docker compose logs backend или journalctl CONTAINER_TAG=ngalg-backend
+x-journald: &journald
+  driver: journald
+  options:
+    tag: 'ngalg-{{.Name}}'
+
+services:
+  postgres:
+    logging: *journald
+  redis:
+    logging: *journald
+  backend:
+    logging: *journald
+  frontend:
+    logging: *journald
+  caddy:
+    logging: *journald

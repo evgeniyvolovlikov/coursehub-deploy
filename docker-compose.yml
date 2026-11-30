@@ -1,0 +1,197 @@
+# Production-запуск CourseHub одной командой: база, Redis, бэкенд, SSR-фронтенд и Caddy (HTTPS).
+#
+# Раскладка папок (рядом друг с другом):
+#   coursehub-backend/    — репозиторий бэкенда (в нём Dockerfile)
+#   coursehub-frontend/   — репозиторий фронтенда (в нём Dockerfile.ssr)
+#   coursehub-deploy/     — эта папка: docker-compose.yml, Caddyfile, .env
+# Другие имена папок — поменяйте BACKEND_DIR / FRONTEND_DIR в .env.
+#
+# Первый запуск:
+#   cp .env.example .env            # заполнить значения
+#   docker compose build
+#   docker compose up -d postgres redis
+#   docker compose --profile tools run --rm migrate   # применить миграции
+#   docker compose up -d
+
+name: coursehub
+
+# Логи: по умолчанию json-file с ротацией по размеру (работает везде, в том числе в Docker
+# Desktop на Mac). На боевом сервере — journald со сроком хранения 30 дней, как обещано в
+# политике конфиденциальности: в .env сервера COMPOSE_FILE=docker-compose.yml:logging.journald.yml
+# (см. FIRST-DEPLOY.md, раздел 9)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '5'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: coursehub
+      POSTGRES_USER: coursehub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в .env}
+    networks: [data]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coursehub -d coursehub"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *logging
+    # Пароль: Redis держит отзыв сессий и лимиты запросов — без пароля любой контейнер
+    # в его сети мог бы их стереть
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?задайте REDIS_PASSWORD в .env}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    networks: [data]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Миграции — отдельной разовой командой (профиль tools), а не при каждом старте бэкенда
+  migrate:
+    profiles: ["tools"]
+    build:
+      context: ${BACKEND_DIR:-../coursehub-backend}
+      target: migrate
+      args:
+        # Зеркало бинарников Prisma, если binaries.prisma.sh недоступен (см. .env.example)
+        PRISMA_ENGINES_MIRROR: ${PRISMA_ENGINES_MIRROR:-}
+    environment:
+      DATABASE_URL: postgresql://coursehub:${POSTGRES_PASSWORD}@postgres:5432/coursehub
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ${BACKEND_DIR:-../coursehub-backend}
+      target: production
+      args:
+        # Зеркало бинарников Prisma, если binaries.prisma.sh недоступен (см. .env.example)
+        PRISMA_ENGINES_MIRROR: ${PRISMA_ENGINES_MIRROR:-}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      CLIENT_URL: https://${DOMAIN}
+      # Перед бэкендом один прокси (Caddy): доверяем ровно одному хопу — иначе req.ip
+      # был бы адресом Caddy, и лимиты запросов стали бы общими на всех пользователей
+      TRUST_PROXY: "1"
+      DATABASE_URL: postgresql://coursehub:${POSTGRES_PASSWORD}@postgres:5432/coursehub
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      JWT_SECRET: ${JWT_SECRET:?задайте JWT_SECRET в .env (32+ символа)}
+      # Вход — только Яндекс ID. GitHub и Google в проде запрещены: с 07.07.2026 российский
+      # сайт не вправе авторизовать через иностранные сервисы (149-ФЗ ст. 8), бэкенд с ними
+      # не стартует. Поэтому их переменных здесь нет вовсе
+      YANDEX_CLIENT_ID: ${YANDEX_CLIENT_ID:?задайте YANDEX_CLIENT_ID в .env}
+      YANDEX_CLIENT_SECRET: ${YANDEX_CLIENT_SECRET:?задайте YANDEX_CLIENT_SECRET в .env}
+      YANDEX_CALLBACK_URL: https://${DOMAIN}/api/auth/yandex/callback
+      ADMIN_YANDEX_LOGIN: ${ADMIN_YANDEX_LOGIN:-}
+      # После входа — на страницу фронтенда auth/callback (по умолчанию было бы «/»)
+      OAUTH_REDIRECT_PATH: /auth/callback
+      # Ошибка входа — туда же: страница покажет причину (?error=…) и уведёт на главную
+      OAUTH_FAILURE_REDIRECT_PATH: /auth/callback
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      # Почта: SMTP провайдера (Unisender Go, Яндекс 360…). Пусто — письма только в лог.
+      # На старте писем нет (рассылка и поддержка выключены) — можно оставить пустым
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      # Функции, выключенные на старте (эндпоинты → 404). Включать каждую вместе с
+      # FEATURES во фронтенде (src/shared/config/features.config.ts) и юридическими документами
+      NEWSLETTER_ENABLED: ${NEWSLETTER_ENABLED:-false}
+      CERTIFICATES_ENABLED: ${CERTIFICATES_ENABLED:-false}
+      REVIEWS_ENABLED: ${REVIEWS_ENABLED:-true}
+      COMMENTS_ENABLED: ${COMMENTS_ENABLED:-false}
+      SUPPORT_ENABLED: ${SUPPORT_ENABLED:-false}
+      # Публичный профиль /api/profile/:username — распространение ПДн, сайт его не использует
+      PUBLIC_PROFILE_ENABLED: ${PUBLIC_PROFILE_ENABLED:-false}
+      # Поддержка (когда SUPPORT_ENABLED=true): сюда приходят уведомления о новых обращениях
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+    # edge — к Caddy и фронтенду, data — к базе и Redis
+    networks: [edge, data]
+    security_opt: ['no-new-privileges:true']
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ${FRONTEND_DIR:-../coursehub-frontend}
+      dockerfile: Dockerfile.ssr
+      args:
+        # Домен нужен и во время сборки: лендинг и документы пререндерятся.
+        SITE_URL: https://${DOMAIN:?задайте DOMAIN в .env}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      PORT: 4000
+      # Адрес бэкенда внутри этой сети: SSR берёт данные курса напрямую, без Caddy и TLS
+      API_INTERNAL_URL: http://backend:3000/api
+      # Caddy передаёт исходный Host — SSR принимает только свой домен
+      SSR_ALLOWED_HOSTS: ${DOMAIN},www.${DOMAIN}
+      # Адрес сайта для canonical, og:url и og:image в серверном HTML
+      SITE_URL: https://${DOMAIN}
+      # /api обслуживает Caddy — локальный прокси SSR-сервера на проде выключен
+      SSR_API_PROXY: "off"
+    # Только edge: SSR обрабатывает недоверенный ввод, до базы и Redis ему не достать
+    networks: [edge]
+    security_opt: ['no-new-privileges:true']
+    depends_on:
+      - backend
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?задайте DOMAIN в .env}
+      PREVIEW_MODE: ${PREVIEW_MODE:-off}
+      PREVIEW_TOKEN: ${PREVIEW_TOKEN:-}
+      CSP_HEADER: ${CSP_HEADER:-Content-Security-Policy}
+    networks: [edge]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./gate:/etc/caddy/gate:ro
+      - ./placeholder:/srv/placeholder:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - backend
+      - frontend
+
+networks:
+  edge:
+  # Без выхода в интернет: база и Redis видны только бэкенду и миграциям
+  data:
+    internal: true
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:

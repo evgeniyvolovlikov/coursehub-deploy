@@ -1,0 +1,26 @@
+# PREVIEW_MODE=on — закрытый режим до публичного запуска.
+#
+# Гость видит заглушку «Сайт в разработке» на любом адресе (API тоже закрыт).
+# Ссылка https://<домен>/?preview=<PREVIEW_TOKEN> ставит cookie на 30 дней и открывает
+# настоящий сайт: её можно дать юристу или работодателю. Сменили токен — старые ссылки
+# и cookie перестают работать.
+#
+# Защита от ошибки настройки: если PREVIEW_TOKEN пуст или короче 16 символов, сайт закрыт
+# для всех — пустой токен не должен открывать доступ по «?preview=».
+#
+# Подключается внутри route в Caddyfile: директивы выполняются строго в порядке написания.
+
+# Весь сайт в закрытом режиме не индексируется — даже для тех, у кого есть доступ
+header X-Robots-Tag "noindex, nofollow"
+
+# Вход по ссылке: ставим cookie и убираем токен из адреса (не останется в истории и Referer)
+@previewEnter expression `size("{$PREVIEW_TOKEN}") >= 16 && {query.preview} == "{$PREVIEW_TOKEN}"`
+header @previewEnter Set-Cookie "coursehub_preview={$PREVIEW_TOKEN}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"
+redir @previewEnter {path} 302
+
+# Без cookie — заглушка. SameSite=Lax: cookie приходит и на возврате с Яндекс ID (OAuth)
+@previewDenied expression `size("{$PREVIEW_TOKEN}") < 16 || !{header.Cookie}.contains("coursehub_preview={$PREVIEW_TOKEN}")`
+header @previewDenied Cache-Control "no-store"
+rewrite @previewDenied /index.html
+root @previewDenied /srv/placeholder
+file_server @previewDenied

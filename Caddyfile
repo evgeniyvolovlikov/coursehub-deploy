@@ -1,0 +1,47 @@
+# Caddy сам получает и продлевает HTTPS-сертификат Let's Encrypt для домена.
+# Нужно только, чтобы DNS-запись домена указывала на этот сервер и были открыты порты 80 и 443.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Заголовки безопасности для всех ответов. API добавляет свои (helmet),
+	# страницы SSR — нет, поэтому общие задаются здесь.
+	header {
+		# Браузер ходит только по HTTPS (год). preload не включаем — это необратимо надолго
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# Сайт нельзя встроить во фрейм на чужом домене (кликджекинг)
+		X-Frame-Options "SAMEORIGIN"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# CSP: скрипты, стили и шрифты — только с сайта; картинки, видео (HLS) и запросы —
+		# с сайта и по https; плагины, <base> и чужие формы запрещены. 'unsafe-inline' для
+		# скриптов нужен инлайн-скриптам Angular SSR (event replay) и темы. Если после выката
+		# что-то сломалось — CSP_HEADER=Content-Security-Policy-Report-Only в .env: браузер
+		# только пишет нарушения в консоль, ничего не блокируя
+		{$CSP_HEADER:Content-Security-Policy} "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+		-Server
+	}
+
+	# route — строгий порядок: сначала закрытый режим, потом приложение. Без него Caddy
+	# сортирует директивы сам, и handle с ответом приложения сработал бы раньше заглушки
+	route {
+		# Закрытый режим до запуска: PREVIEW_MODE=on — заглушка для всех, кроме входа по
+		# ссылке с PREVIEW_TOKEN (см. gate/on.caddy). off — сайт открыт
+		import gate/{$PREVIEW_MODE:off}.caddy
+
+		# API → бэкенд NestJS
+		handle /api/* {
+			reverse_proxy backend:3000
+		}
+
+		# Всё остальное (страницы, JS/CSS, иконки, robots.txt, sitemap.xml) → SSR-фронтенд
+		handle {
+			reverse_proxy frontend:4000
+		}
+	}
+}
+
+# www → без www
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}
